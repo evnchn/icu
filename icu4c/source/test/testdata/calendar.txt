@@ -117,6 +117,48 @@ calendar:table(nofallback) {
                     "EXTENDED_YEAR=1990,MONTH=5,DATE=1,IS_LEAP_MONTH=0", // ch
                     "YEAR=1990,MONTH=6,DATE=22",   // greg
                },
+               // new moon or solar term within a few minutes of midnight, from the
+               // Hong Kong Observatory's tables
+               {
+                    "en_US@calendar=chinese",
+                    "EXTENDED_YEAR=1916,MONTH=0,DATE=1,IS_LEAP_MONTH=0", // ch
+                    "YEAR=1916,MONTH=1,DATE=3",   // greg
+               },
+               {
+                    "en_US@calendar=chinese",
+                    "EXTENDED_YEAR=1917,MONTH=1,DATE=1,IS_LEAP_MONTH=1", // ch
+                    "YEAR=1917,MONTH=2,DATE=23",   // greg
+               },
+               {
+                    "en_US@calendar=chinese",
+                    "EXTENDED_YEAR=1922,MONTH=4,DATE=1,IS_LEAP_MONTH=1", // ch
+                    "YEAR=1922,MONTH=5,DATE=25",   // greg
+               },
+               {
+                    "en_US@calendar=chinese",
+                    "EXTENDED_YEAR=2027,MONTH=0,DATE=1,IS_LEAP_MONTH=0", // ch
+                    "YEAR=2027,MONTH=1,DATE=6",   // greg
+               },
+               {
+                    "en_US@calendar=chinese",
+                    "EXTENDED_YEAR=2030,MONTH=0,DATE=1,IS_LEAP_MONTH=0", // ch
+                    "YEAR=2030,MONTH=1,DATE=3",   // greg
+               },
+               {
+                    "en_US@calendar=chinese",
+                    "EXTENDED_YEAR=2057,MONTH=8,DATE=1,IS_LEAP_MONTH=0", // ch
+                    "YEAR=2057,MONTH=8,DATE=28",   // greg
+               },
+               {
+                    "en_US@calendar=chinese",
+                    "EXTENDED_YEAR=2070,MONTH=1,DATE=1,IS_LEAP_MONTH=0", // ch
+                    "YEAR=2070,MONTH=2,DATE=12",   // greg
+               },
+               {
+                    "en_US@calendar=chinese",
+                    "EXTENDED_YEAR=2097,MONTH=6,DATE=1,IS_LEAP_MONTH=0", // ch
+                    "YEAR=2097,MONTH=7,DATE=7",   // greg
+               },
                // dangi calendar
                // (0-based months)
                {
@@ -168,6 +210,18 @@ calendar:table(nofallback) {
                     "en_US@calendar=dangi",
                      "EXTENDED_YEAR=1897,MONTH=6,DATE=1,IS_LEAP_MONTH=0", // dangi
                     "YEAR=1897,MONTH=6,DATE=29",   // greg
+               },
+               // new moon after midnight in Korea but not in China
+               {
+                    "en_US@calendar=dangi",
+                    "EXTENDED_YEAR=2027,MONTH=0,DATE=1,IS_LEAP_MONTH=0", // dangi, one day after the Chinese new year
+                    "YEAR=2027,MONTH=1,DATE=7",   // greg
+               },
+               // new moon before midnight in Korea
+               {
+                    "en_US@calendar=dangi",
+                    "EXTENDED_YEAR=2017,MONTH=1,DATE=1,IS_LEAP_MONTH=0", // dangi
+                    "YEAR=2017,MONTH=1,DATE=26",   // greg
                },
             }
         }
