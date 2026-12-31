@@ -25,7 +25,8 @@
 #include <float.h>
 #include "gregoimp.h" // Math
 #include "astro.h" // CalendarAstronomer and CalendarCache
-#include "unicode/simpletz.h"
+#include "unicode/rbtz.h"
+#include "unicode/tzrule.h"
 #include "uhash.h"
 #include "ucln_in.h"
 #include "cstring.h"
@@ -76,10 +77,11 @@ static const int32_t CYCLE_EPOCH = -2636; // Gregorian year
 
 /**
  * The offset from GMT in milliseconds at which we perform astronomical
- * computations.  Some sources use a different historically accurate
- * offset of GMT+7:45:40 for years before 1929; we do not do this.
+ * computations.  Before 1929, the calendar was computed for the local mean
+ * time of Beijing, GMT+7:45:40.
  */
 static const int32_t CHINA_OFFSET = 8 * kOneHour;
+static const int32_t CHINA_OFFSET_BEFORE_1929 = 7 * kOneHour + 45 * kOneMinute + 40 * kOneSecond;
 
 /**
  * Value to be added or subtracted from the local days of a new moon to
@@ -87,6 +89,8 @@ static const int32_t CHINA_OFFSET = 8 * kOneHour;
  * >= 1 and < CalendarAstronomer.SYNODIC_MONTH.
  */
 static const int32_t SYNODIC_GAP = 25;
+
+static const double TROPICAL_YEAR_MILLIS = 365.242191 * kOneDay;
 
 
 U_CDECL_BEGIN
@@ -121,7 +125,7 @@ U_NAMESPACE_BEGIN
 
 namespace {
 
-const TimeZone* getAstronomerTimeZone();
+const TimeZone* getAstronomerTimeZone(UErrorCode&);
 int32_t newMoonNear(const TimeZone*, double, UBool, UErrorCode&);
 int32_t newYear(const icu::ChineseCalendar::Setting&, int32_t, UErrorCode&);
 UBool isLeapMonthBetween(const TimeZone*, int32_t, int32_t, UErrorCode&);
@@ -152,13 +156,27 @@ const char *ChineseCalendar::getType() const {
 
 namespace { // anonymous
 
-static void U_CALLCONV initAstronomerTimeZone() {
-    gAstronomerTimeZone = new SimpleTimeZone(CHINA_OFFSET, UNICODE_STRING_SIMPLE("CHINA_ZONE") );
+static void U_CALLCONV initAstronomerTimeZone(UErrorCode &status) {
     ucln_i18n_registerCleanup(UCLN_I18N_CHINESE_CALENDAR, calendar_chinese_cleanup);
+    const UDate millis1929[] = { -14975.0 * kOneDay };  // 1929-01-01
+    LocalPointer<InitialTimeZoneRule> initialRule(new InitialTimeZoneRule(
+        UnicodeString(u"Beijing local mean time"), CHINA_OFFSET_BEFORE_1929, 0), status);
+    LocalPointer<TimeZoneRule> ruleFrom1929(new TimeArrayTimeZoneRule(
+        UnicodeString(u"GMT+8"), CHINA_OFFSET, 0, millis1929, 1, DateTimeRule::STANDARD_TIME), status);
+    LocalPointer<RuleBasedTimeZone> zone(new RuleBasedTimeZone(
+        UnicodeString(u"CHINA_ZONE"), initialRule.orphan()), status);  // adopts initialRule
+    if (U_FAILURE(status)) {
+        return;
+    }
+    zone->addTransitionRule(ruleFrom1929.orphan(), status);  // adopts ruleFrom1929
+    zone->complete(status);
+    if (U_SUCCESS(status)) {
+        gAstronomerTimeZone = zone.orphan();
+    }
 }
 
-const TimeZone* getAstronomerTimeZone() {
-    umtx_initOnce(gAstronomerTimeZoneInitOnce, &initAstronomerTimeZone);
+const TimeZone* getAstronomerTimeZone(UErrorCode &status) {
+    umtx_initOnce(gAstronomerTimeZoneInitOnce, &initAstronomerTimeZone, status);
     return gAstronomerTimeZone;
 }
 
@@ -600,20 +618,24 @@ int32_t winterSolstice(const icu::ChineseCalendar::Setting& setting,
     }
 
     if (cacheValue == 0) {
-        // In books December 15 is used, but it fails for some years
-        // using our algorithms, e.g.: 1298 1391 1492 1553 1560.  That
-        // is, winterSolstice(1298) starts search at Dec 14 08:00:00
-        // PST 1298 with a final result of Dec 14 10:31:59 PST 1299.
         double ms = daysToMillis(timeZone, Grego::fieldsToDay(gyear, UCAL_DECEMBER, 1), status);
         if (U_FAILURE(status)) {
             return 0;
         }
 
-        // Winter solstice is 270 degrees solar longitude aka Dongzhi
-        double days = millisToDays(timeZone,
-                                   CalendarAstronomer(ms)
-                                       .getSunTime(CalendarAstronomer::WINTER_SOLSTICE(), true),
-                                   status);
+        // Winter solstice is 270 degrees solar longitude aka Dongzhi.
+        // The sun moves about one degree per day: step towards it until within a second.
+        double step = CalendarAstronomer::WINTER_SOLSTICE()
+            - CalendarAstronomer::getApparentSunLongitude(ms);
+        if (step < 0) {
+            step += 2 * CalendarAstronomer::PI;
+        }
+        for (int32_t i = 0; i < 5; ++i) {
+            ms += step * (TROPICAL_YEAR_MILLIS / (2 * CalendarAstronomer::PI));
+            step = CalendarAstronomer::WINTER_SOLSTICE()
+                - CalendarAstronomer::getApparentSunLongitude(ms);
+        }
+        double days = millisToDays(timeZone, ms, status);
         if (U_FAILURE(status)) {
             return 0;
         }
@@ -651,9 +673,8 @@ int32_t newMoonNear(const TimeZone* timeZone, double days, UBool after, UErrorCo
     }
     return static_cast<int32_t>(millisToDays(
         timeZone,
-        CalendarAstronomer(ms)
-              .getMoonTime(CalendarAstronomer::NEW_MOON, after),
-              status));
+        CalendarAstronomer::getNewMoon(ms, after),
+        status));
 }
 
 /**
@@ -684,8 +705,8 @@ int32_t majorSolarTerm(const TimeZone* timeZone, int32_t days, UErrorCode& statu
     if (U_FAILURE(status)) {
         return 0;
     }
-    int32_t term = ((static_cast<int32_t>(6 * CalendarAstronomer(ms)
-                                .getSunLongitude() / CalendarAstronomer::PI)) + 2 ) % 12;
+    int32_t term = ((static_cast<int32_t>(6 * CalendarAstronomer::getApparentSunLongitude(ms)
+                                / CalendarAstronomer::PI)) + 2 ) % 12;
     if (U_FAILURE(status)) {
         return 0;
     }
@@ -1199,9 +1220,9 @@ int32_t ChineseCalendar::internalGetMonth(int32_t defaultValue, UErrorCode& stat
     }
 }
 
-ChineseCalendar::Setting ChineseCalendar::getSetting(UErrorCode&) const {
+ChineseCalendar::Setting ChineseCalendar::getSetting(UErrorCode& status) const {
   return {
-        getAstronomerTimeZone(),
+        getAstronomerTimeZone(status),
         &gWinterSolsticeCache,
         &gNewYearCache
   };

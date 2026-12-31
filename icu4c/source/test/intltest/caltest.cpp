@@ -5536,10 +5536,6 @@ void CalendarTest::TestChineseCalendarMonthInSpecialYear() {
         if (cas.cmonth != actual_month ||
             cas.cdate != actual_date ||
             cas.cleapmonth != (actual_in_leap_month != 0)) {
-            if (cas.gyear == 1890 &&
-                logKnownIssue("ICU-22230", "Problem between 1890/1/21 and 1890/4/18")) {
-                  continue;
-            }
             errln("Fail: Gregorian(%d/%d/%d) should be Chinese %d%s/%d but got %d%s/%d",
                   cas.gyear, cas.gmonth+1, cas.gdate,
                   cas.cmonth+1, cas.cleapmonth ? "L" : "" , cas.cdate,

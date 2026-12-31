@@ -104,29 +104,29 @@ const char *DangiCalendar::getType() const {
  * -1911: GMT+8 
  * 1912-: GMT+9 
  *  
- * Unfortunately, our astronomer's approximation doesn't agree with the 
- * references (http://www.math.snu.ac.kr/~kye/others/lunar.html and 
- * http://astro.kasi.re.kr/Life/ConvertSolarLunarForm.aspx?MenuID=115) 
- * in 1897/7/30. So the following ad hoc fix is used here: 
- *  
- *     -1896: GMT+8 
- *      1897: GMT+7 
- * 1898-1911: GMT+8 
- * 1912-    : GMT+9 
+ * One month differs in the references (http://www.math.snu.ac.kr/~kye/others/lunar.html and
+ * http://astro.kasi.re.kr/Life/ConvertSolarLunarForm.aspx?MenuID=115): it started on
+ * 1880/11/03, but the new moon was on 1880/11/02 at 23:55 GMT+8.
+ * So the following ad hoc fix is used here:
+ *
+ *     -1879: GMT+8
+ *      1880: GMT+8.5
+ * 1881-1911: GMT+8
+ * 1912-    : GMT+9
  */
 static void U_CALLCONV initAstronomerTimeZone(UErrorCode &status) {
     U_ASSERT(gAstronomerTimeZone == nullptr);
-    const UDate millis1897[] = { static_cast<UDate>((1897 - 1970) * 365 * kOneDay) }; // some days of error is not a problem here
-    const UDate millis1898[] = { static_cast<UDate>((1898 - 1970) * 365 * kOneDay) }; // some days of error is not a problem here
+    const UDate millis1880[] = { static_cast<UDate>((1880 - 1970) * 365 * kOneDay) }; // some days of error is not a problem here
+    const UDate millis1881[] = { static_cast<UDate>((1881 - 1970) * 365 * kOneDay) }; // some days of error is not a problem here
     const UDate millis1912[] = { static_cast<UDate>((1912 - 1970) * 365 * kOneDay) }; // this doesn't create an issue for 1911/12/20
     LocalPointer<InitialTimeZoneRule> initialTimeZone(new InitialTimeZoneRule(
         UnicodeString(u"GMT+8"), 8*kOneHour, 0), status);
 
-    LocalPointer<TimeZoneRule> rule1897(new TimeArrayTimeZoneRule(
-        UnicodeString(u"Korean 1897"), 7*kOneHour, 0, millis1897, 1, DateTimeRule::STANDARD_TIME), status);
+    LocalPointer<TimeZoneRule> rule1880(new TimeArrayTimeZoneRule(
+        UnicodeString(u"Korean 1880"), 8*kOneHour + 30*kOneMinute, 0, millis1880, 1, DateTimeRule::STANDARD_TIME), status);
 
-    LocalPointer<TimeZoneRule> rule1898to1911(new TimeArrayTimeZoneRule(
-        UnicodeString(u"Korean 1898-1911"), 8*kOneHour, 0, millis1898, 1, DateTimeRule::STANDARD_TIME), status);
+    LocalPointer<TimeZoneRule> rule1881to1911(new TimeArrayTimeZoneRule(
+        UnicodeString(u"Korean 1881-1911"), 8*kOneHour, 0, millis1881, 1, DateTimeRule::STANDARD_TIME), status);
 
     LocalPointer<TimeZoneRule> ruleFrom1912(new TimeArrayTimeZoneRule(
         UnicodeString(u"Korean 1912-"), 9*kOneHour, 0, millis1912, 1, DateTimeRule::STANDARD_TIME), status);
@@ -137,8 +137,8 @@ static void U_CALLCONV initAstronomerTimeZone(UErrorCode &status) {
     if (U_FAILURE(status)) {
         return;
     }
-    zone->addTransitionRule(rule1897.orphan(), status); // adopts rule1897
-    zone->addTransitionRule(rule1898to1911.orphan(), status);
+    zone->addTransitionRule(rule1880.orphan(), status); // adopts rule1880
+    zone->addTransitionRule(rule1881to1911.orphan(), status);
     zone->addTransitionRule(ruleFrom1912.orphan(), status);
     zone->complete(status);
     if (U_SUCCESS(status)) {

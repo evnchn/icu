@@ -686,6 +686,135 @@ UDate CalendarAstronomer::getMoonTime(const CalendarAstronomer::MoonAge& desired
 // Interpolation methods for finding the time at which a given event occurs
 //-------------------------------------------------------------------------
 
+namespace {
+
+constexpr double kJ2000 = 2451545.0;  // Julian day of 2000-01-01 12:00 TT
+constexpr double kDaysPerCentury = 36525.0;
+
+// The polynomials below were fitted to a few thousand years around J2000 and
+// diverge far from it. Beyond this limit, their nonlinear parts stay constant.
+constexpr double kMaxCenturies = 40.0;
+
+double clampCenturies(double t) {
+    return uprv_fmax(-kMaxCenturies, uprv_fmin(kMaxCenturies, t));
+}
+
+/**
+ * Delta T = TT - UT in days, for centuries since J2000: the long-term parabola of
+ * Morrison & Stephenson (2004). It is within a minute of the observed values since 1900.
+ */
+double deltaT(double centuries) {
+    double u = clampCenturies(centuries) + 1.8;  // centuries since 1820
+    return (-20 + 32 * u * u) / 86400;
+}
+
+double julianDayToMillis(double jd) {
+    return (jd - deltaT((jd - kJ2000) / kDaysPerCentury)) * DAY_MS + JULIAN_EPOCH_MS;
+}
+
+double millisToJulianDay(double millis) {
+    double jd = (millis - JULIAN_EPOCH_MS) / DAY_MS;
+    return jd + deltaT((jd - kJ2000) / kDaysPerCentury);
+}
+
+/**
+ * The time of the k-th new moon since 2000-01-06, as a Julian day (TT).
+ * Meeus, Astronomical Algorithms, 2nd ed. (1998), chapter 49.
+ */
+double nthNewMoon(double k) {
+    // sin(sun * M + moon * M' + node * F), in units of 0.00001 days
+    static const struct { int32_t amplitude; int8_t sun, moon, node; } kPeriodic[] = {
+        {-40720, 0, 1, 0}, {17241, 1, 0, 0}, {1608, 0, 2, 0}, {1039, 0, 0, 2},
+        {739, -1, 1, 0}, {-514, 1, 1, 0}, {208, 2, 0, 0}, {-111, 0, 1, -2},
+        {-57, 0, 1, 2}, {56, 1, 2, 0}, {-42, 0, 3, 0}, {42, 1, 0, 2},
+        {38, 1, 0, -2}, {-24, -1, 2, 0}, {-7, 2, 1, 0}, {4, 0, 2, -2},
+        {4, 3, 0, 0}, {3, 1, 1, -2}, {3, 0, 2, 2}, {-3, 1, 1, 2},
+        {3, -1, 1, 2}, {-2, -1, 1, -2}, {-2, 1, 3, 0}, {2, 0, 4, 0},
+    };
+    // sin(phase + rate * k), in units of 0.000001 days
+    static const struct { double phase, rate; int32_t amplitude; } kPlanetary[] = {
+        {299.77, 0.107408, 325}, {251.88, 0.016321, 165}, {251.83, 26.651886, 164},
+        {349.42, 36.412478, 126}, {84.66, 18.206239, 110}, {141.74, 53.303771, 62},
+        {207.14, 2.453732, 60}, {154.84, 7.306860, 56}, {34.52, 27.261239, 47},
+        {207.19, 0.121824, 42}, {291.34, 1.844379, 40}, {161.72, 24.198154, 37},
+        {239.56, 25.513099, 35}, {331.55, 3.592518, 23},
+    };
+    double t = clampCenturies(k / 1236.85);
+    double t2 = t * t;
+    double e = 1 - t * (0.002516 + 0.0000074 * t);  // eccentricity of the earth's orbit
+    double sun = DEG_RAD * (2.5534 + 29.10535670 * k - t2 * (0.0000014 + 0.00000011 * t));
+    double moon = DEG_RAD * (201.5643 + 385.81693528 * k
+        + t2 * (0.0107582 + t * (0.00001238 - 0.000000058 * t)));
+    double node = DEG_RAD * (160.7108 + 390.67050284 * k
+        - t2 * (0.0016118 + t * (0.00000227 - 0.000000011 * t)));
+    double omega = DEG_RAD * (124.7746 - 1.56375588 * k + t2 * (0.0020672 + 0.00000215 * t));
+
+    double sum = -17 * ::sin(omega);
+    for (const auto& term : kPeriodic) {
+        double value = term.amplitude * ::sin(term.sun * sun + term.moon * moon + term.node * node);
+        for (int32_t i = 0; i < term.sun || i < -term.sun; ++i) {
+            value *= e;
+        }
+        sum += value;
+    }
+    for (const auto& term : kPlanetary) {
+        sum += term.amplitude * 0.1 * ::sin(DEG_RAD * (term.phase + term.rate * k));
+    }
+    return 2451550.09766 + 29.530588861 * k
+        + t2 * (0.00015437 + t * (-0.000000150 + 0.00000000073 * t)) + sum * 0.00001;
+}
+
+}  // namespace
+
+UDate CalendarAstronomer::getNewMoon(UDate time, UBool next) {
+    // The true new moon is less than two days from the mean one, even where the drift is
+    // clamped. So number k - 1 is always before the given time, and k + 2 is after it.
+    double k = uprv_floor((millisToJulianDay(time) - 2451550.09766) / SYNODIC_MONTH);
+    UDate previous = julianDayToMillis(nthNewMoon(k - 1));
+    UDate result = previous;
+    for (int32_t i = 0; i <= 2; ++i) {
+        result = julianDayToMillis(nthNewMoon(k + i));
+        if (result >= time) {
+            break;
+        }
+        previous = result;
+    }
+    return next ? result : previous;
+}
+
+double CalendarAstronomer::getApparentSunLongitude(UDate time) {
+    // The largest terms of the earth's longitude in VSOP87D (Bretagnon & Francou 1988),
+    // amplitude * t^power * cos(phase + rate * t), t in thousands of years since J2000.
+    static const struct { int8_t power; double amplitude, phase, rate; } kTerms[] = {
+        {0, 0.03341656, 4.6692568, 6283.0758500}, {0, 0.00034894, 4.6261024, 12566.1517000},
+        {0, 0.00003418, 2.8288658, 3.5231183}, {0, 0.00003497, 2.7441180, 5753.3848849},
+        {0, 0.00003136, 3.6276704, 77713.7714681}, {0, 0.00002676, 4.4180835, 7860.4193924},
+        {0, 0.00002343, 6.1351624, 3930.2096962}, {0, 0.00001273, 2.0370966, 529.6909651},
+        {0, 0.00001324, 0.7424636, 11506.7697698}, {0, 0.00000902, 2.0450544, 26.2983198},
+        {0, 0.00001199, 1.1096294, 1577.3435424}, {0, 0.00000857, 3.5084916, 398.1490034},
+        {0, 0.00000780, 1.1788265, 5223.6939198}, {0, 0.00000990, 5.2326813, 5884.9268466},
+        {0, 0.00000753, 2.5333905, 5507.5532387}, {0, 0.00000505, 4.5829256, 18849.2275500},
+        {1, 0.00206059, 2.6782346, 6283.0758500}, {1, 0.00004303, 2.6351265, 12566.1517000},
+        {2, 0.00052919, 0.0000000, 0.0000000}, {2, 0.00008720, 1.0720967, 6283.0758500},
+    };
+    double t = (millisToJulianDay(time) - kJ2000) / (10 * kDaysPerCentury);
+    double clamped = clampCenturies(t * 10) / 10;
+    double longitude = 1.75347046 + 6283.31966747 * t;
+    for (const auto& term : kTerms) {
+        double value = term.amplitude * ::cos(term.phase + term.rate * t);
+        for (int32_t i = term.power; i > 0; --i) {
+            value *= clamped;
+        }
+        longitude += value;
+    }
+    // From the earth as seen from the sun to the apparent sun: aberration and nutation,
+    // Meeus, chapters 22 and 25.
+    double omega = DEG_RAD * (125.04 - 19341.36 * t);
+    double meanSun = DEG_RAD * (280.4665 + 360007.698 * t);
+    double arcSeconds = -20.4898 - 17.20 * ::sin(omega) - 1.32 * ::sin(2 * meanSun);
+    return norm2PI(longitude + PI + DEG_RAD * arcSeconds / 3600);
+}
+
 UDate CalendarAstronomer::timeOfAngle(AngleFunc& func, double desired,
                                       double periodDays, double epsilon, UBool next)
 {

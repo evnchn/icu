@@ -380,6 +380,30 @@ public:
   UDate getMoonTime(const MoonAge& desired, UBool next);
 
   //-------------------------------------------------------------------------
+  // Higher-precision functions, for calendars that need the correct day
+  //-------------------------------------------------------------------------
+
+  /**
+   * Find the first new moon at or after the given time, or the last one before it.
+   * For 1900 to 2100, new moons are within 20 seconds of the JPL DE440 ephemeris,
+   * not counting the uncertainty of Delta T.
+   * @param time      Milliseconds since 1/1/1970 0:00 GMT.
+   * @param next      <tt>true</tt> for the first new moon at or after the time,
+   *                  <tt>false</tt> for the last one before it.
+   * @internal
+   */
+  static UDate getNewMoon(UDate time, UBool next);
+
+  /**
+   * The apparent longitude of the sun, in radians from 0 to 2*PI.
+   * For 1900 to 2100, it is within 6 arc seconds of the JPL DE440 ephemeris:
+   * the sun reaches a given longitude within 2.5 minutes of the time computed here.
+   * @param time      Milliseconds since 1/1/1970 0:00 GMT.
+   * @internal
+   */
+  static double getApparentSunLongitude(UDate time);
+
+  //-------------------------------------------------------------------------
   // Interpolation methods for finding the time at which a given event occurs
   //-------------------------------------------------------------------------
 
